@@ -476,6 +476,26 @@ func (s *Server) routes(dist fs.FS) http.Handler {
 		writeErr(w, 404, errors.New("no such appliance"))
 	})
 
+	// A day's chart points as a CSV download: ?date=YYYY-MM-DD (default today).
+	mux.HandleFunc("GET /api/export", func(w http.ResponseWriter, r *http.Request) {
+		date := r.URL.Query().Get("date")
+		if date == "" {
+			date = dayKey(time.Now())
+		}
+		if _, err := time.ParseInLocation("2006-01-02", date, time.Local); err != nil {
+			writeErr(w, 400, errors.New("date must be YYYY-MM-DD"))
+			return
+		}
+		pts, ok := s.dayPoints(date)
+		if !ok {
+			writeErr(w, 404, fmt.Errorf("No readings stored for %s", date))
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="power-%s.csv"`, date))
+		writePointsCSV(w, pts)
+	})
+
 	// Raw per-second leg readings (diagnostics): ?from=&to= in ms (at most 6 h),
 	// &format=tsv for "time P1 P2 ... Q1 Q2 ..." lines.
 	mux.HandleFunc("GET /api/debug/raw", authed(func(w http.ResponseWriter, r *http.Request) {
