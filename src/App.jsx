@@ -17,7 +17,47 @@ function Tile({ label, value, sub }) {
   );
 }
 
-function Card({ title, subtitle, legend, table, children, className = '' }) {
+// Downloads a day's stored readings (1-minute, 15-minute cloud where the dashboard wasn't running) as CSV.
+function CsvExport({ today }) {
+  const [date, setDate] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const day = date || today || '';
+
+  async function download() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/export?date=${encodeURIComponent(day)}`);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `power-${day}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="csv-export">
+      <input type="date" value={day} max={today} onChange={(e) => setDate(e.target.value)} aria-label="Day to export" />
+      <button className="ghost" onClick={download} disabled={busy || !day}>
+        {busy ? 'Exporting…' : 'Export CSV'}
+      </button>
+      {error && <span className="error">{error}</span>}
+    </div>
+  );
+}
+
+function Card({ title, subtitle, legend, actions, table, children, className = '' }) {
   return (
     <section className={`card ${className}`}>
       <header className="card-head">
@@ -25,7 +65,12 @@ function Card({ title, subtitle, legend, table, children, className = '' }) {
           <h2>{title}</h2>
           {subtitle && <p className="muted small">{subtitle}</p>}
         </div>
-        {legend}
+        {(legend || actions) && (
+          <div className="card-side">
+            {legend}
+            {actions}
+          </div>
+        )}
       </header>
       {children}
       {table && (
@@ -173,6 +218,7 @@ export default function App() {
             title="Power today"
             subtitle="1-minute gateway readings · 15-minute Enphase cloud data where the dashboard wasn’t running"
             legend={<Legend items={[PRODUCTION, CONSUMPTION]} />}
+            actions={<CsvExport today={today.data?.date} />}
             table={<PowerTable points={today.data?.points} />}
             className={today.error ? 'dim' : ''}
           >

@@ -82,6 +82,10 @@ button.danger { color: var(--critical); }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
 .card.dim { opacity: 0.6; }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.card-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.csv-export { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.csv-export button { padding: 4px 10px; font-size: 13px; }
+.csv-export input { font: inherit; font-size: 13px; padding: 3px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--text-primary); color-scheme: light dark; }
 
 .overview { display: grid; grid-template-columns: minmax(220px, 1fr) 3fr; gap: 16px; }
 .hero { display: flex; flex-direction: column; justify-content: center; }
