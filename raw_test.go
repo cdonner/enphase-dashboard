@@ -8,7 +8,8 @@ import (
 func TestRawRecorder(t *testing.T) {
 	dir := t.TempDir()
 	s := NewServer(Config{DataDir: dir})
-	base := time.Date(2026, 10, 23, 10, 59, 0, 0, time.Local).UnixMilli()
+	y := time.Now().AddDate(0, 0, -1) // recent, so the files aren't pruned
+	base := time.Date(y.Year(), y.Month(), y.Day(), 10, 59, 0, 0, time.Local).UnixMilli()
 	// Two minutes across an hour boundary; the first hour gets written to disk.
 	for i := int64(0); i < 120; i++ {
 		s.raw.add(base+i*1000, []float64{500 + float64(i), 300}, []float64{10, 20})

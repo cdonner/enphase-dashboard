@@ -32,6 +32,7 @@ function CloudSection({ cloud, onDone }) {
       <div>
         Enphase cloud: <strong>{cloud.connected ? 'connected' : 'not connected'}</strong>
         {cloud.lastSyncAt ? ` · last sync ${fmtAgo(cloud.lastSyncAt)}` : ''}
+        {cloud.connected && cloud.callsCap ? ` · ${cloud.callsThisMonth} of ${cloud.callsCap} API calls this month` : ''}
       </div>
       <div className="muted small">Used to backfill past days and the part of today before the dashboard started.</div>
       {cloud.error && <p className="error">{cloud.error}</p>}

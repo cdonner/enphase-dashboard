@@ -279,7 +279,9 @@ Setup:
 
 The Watt plan allows about 10 calls per minute and 1,000 per month. The dashboard uses about 400 a
 month: daily totals once a day, today's backfill at most once a day, EV sessions every 3 hours, and
-3 calls for each day with charging, to work out the solar share.
+3 calls for each day with charging, to work out the solar share. After a failed sync it waits longer
+each time (10 minutes, 20, 40, up to 4 hours), and it stops at 900 calls in a calendar month; the
+count is shown under **Token**. Local data isn't affected.
 Access tokens refresh themselves, provided the server runs at least once a month.
 
 ## EV charging value
