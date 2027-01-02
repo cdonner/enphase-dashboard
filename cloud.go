@@ -24,7 +24,21 @@ const (
 	cloudOAuth  = "https://api.enphaseenergy.com/oauth"
 	redirectURI = "https://api.enphaseenergy.com/oauth/redirect_uri"
 	minCallGap  = 7 * time.Second
+
+	// Stop below the plan's 1,000 calls a month, leaving room for calls we can't see
+	// (made before counting started, or by another app using the same key).
+	cloudMonthlyCap = 900
+	cloudUsageFile  = "cloud-usage.json"
+
+	cloudEvery    = 10 * time.Minute // cloudTick interval
+	maxCloudRetry = 4 * time.Hour    // longest wait after repeated failures
 )
+
+// cloudUsage is data/cloud-usage.json: API calls sent in one calendar month.
+type cloudUsage struct {
+	Month string `json:"month"` // "YYYY-MM"
+	Calls int    `json:"calls"`
+}
 
 // cloudConfig is data/cloud.json. App credentials may instead come from the
 // environment (env wins); OAuth tokens and the system id are always kept in the file.
@@ -45,10 +59,13 @@ type Cloud struct {
 	call     sync.Mutex // serializes API calls (rate limit)
 	lastCall time.Time
 
-	mu         sync.Mutex // guards cfg and status
+	mu         sync.Mutex // guards everything below
 	cfg        cloudConfig
 	lastSyncAt *int64
 	err        *string
+	usage      cloudUsage
+	failures   int       // failed syncs in a row
+	retryAt    time.Time // no sync before this, after a failure
 }
 
 func NewCloud(s *Server) *Cloud {
@@ -59,6 +76,7 @@ func (c *Cloud) load() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.s.readJSON("cloud.json", &c.cfg)
+	c.s.readJSON(cloudUsageFile, &c.usage)
 	for _, e := range []struct {
 		v   string
 		dst *string
@@ -88,14 +106,58 @@ func (c *Cloud) connected() bool {
 	return c.configuredLocked() && c.cfg.RefreshToken != ""
 }
 
-func (c *Cloud) setError(err error) {
+// syncDone records a sync's outcome. Every failure in a row doubles the wait before the
+// next try, so an error that persists doesn't use up the monthly calls.
+func (c *Cloud) syncDone(err error, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
-		c.err = nil
-	} else {
-		c.err = ptr(err.Error())
+		c.err, c.failures, c.retryAt = nil, 0, time.Time{}
+		return
 	}
+	c.err = ptr(err.Error())
+	c.retryAt = now.Add(retryDelay(c.failures))
+	c.failures++
+}
+
+// retryDelay is the wait after a failure that follows n others: 10, 20, 40 ... 240 minutes.
+func retryDelay(n int) time.Duration {
+	d := cloudEvery
+	for ; n > 0 && d < maxCloudRetry; n-- {
+		d *= 2
+	}
+	return min(d, maxCloudRetry)
+}
+
+// syncDue reports whether the wait after the last failure is over, give or take a minute
+// so that timer jitter doesn't cost a whole extra tick.
+func (c *Cloud) syncDue(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !now.Add(time.Minute).Before(c.retryAt)
+}
+
+// callsIn returns the calls counted in now's month. Caller holds c.mu.
+func (c *Cloud) callsIn(now time.Time) int {
+	if c.usage.Month != now.Format("2006-01") {
+		return 0
+	}
+	return c.usage.Calls
+}
+
+// countCall counts one API call, or returns an error when the month's calls are used up.
+func (c *Cloud) countCall(now time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.callsIn(now)
+	if n >= cloudMonthlyCap {
+		return fmt.Errorf("Enphase cloud paused until next month: %d API calls used (the free plan allows 1,000)", n)
+	}
+	c.usage = cloudUsage{Month: now.Format("2006-01"), Calls: n + 1}
+	if err := c.s.writeJSON(cloudUsageFile, c.usage, 0o644); err != nil {
+		return fmt.Errorf("Saving the Enphase cloud call count: %w", err) // uncounted calls could pass the cap
+	}
+	return nil
 }
 
 type CloudStatus struct {
@@ -104,6 +166,8 @@ type CloudStatus struct {
 	LastSyncAt   *int64  `json:"lastSyncAt"`
 	Error        *string `json:"error"`
 	AuthorizeURL *string `json:"authorizeUrl"`
+	CallsMonth   int     `json:"callsThisMonth"`
+	CallsCap     int     `json:"callsCap"`
 }
 
 func (c *Cloud) status() CloudStatus {
@@ -114,6 +178,8 @@ func (c *Cloud) status() CloudStatus {
 		Connected:  c.configuredLocked() && c.cfg.RefreshToken != "",
 		LastSyncAt: c.lastSyncAt,
 		Error:      c.err,
+		CallsMonth: c.callsIn(time.Now()),
+		CallsCap:   cloudMonthlyCap,
 	}
 	if c.cfg.ClientID != "" {
 		st.AuthorizeURL = ptr(cloudOAuth + "/authorize?response_type=code&client_id=" + url.QueryEscape(c.cfg.ClientID) +
@@ -167,7 +233,7 @@ func (c *Cloud) connect(code string) error {
 	}); err != nil {
 		return err
 	}
-	c.err = nil
+	c.err, c.failures, c.retryAt = nil, 0, time.Time{}
 	return nil
 }
 
@@ -195,6 +261,9 @@ func (c *Cloud) get(path string, v any) error {
 	c.lastCall = time.Now()
 	token, key, err := c.accessToken()
 	if err != nil {
+		return err
+	}
+	if err := c.countCall(time.Now()); err != nil {
 		return err
 	}
 	req, _ := http.NewRequest("GET", cloudAPI+path, nil)

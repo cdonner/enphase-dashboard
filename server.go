@@ -212,7 +212,7 @@ func (s *Server) start() {
 	}
 	go every(10*time.Minute, 0, s.renewIfNeeded)
 	go every(10*time.Minute, 10*time.Minute, s.loadGatewayInfo)
-	go every(10*time.Minute, 15*time.Second, s.cloudTick) // first run after today's baseline exists
+	go every(cloudEvery, 15*time.Second, s.cloudTick) // first run after today's baseline exists
 }
 
 // every runs f after `first`, then every d.
@@ -817,7 +817,8 @@ func (s *Server) syncEv() error {
 }
 
 func (s *Server) cloudTick() {
-	if !s.cloud.connected() {
+	now := time.Now() // the wait after a failure counts from the start of the sync
+	if !s.cloud.connected() || !s.cloud.syncDue(now) {
 		return
 	}
 	err := s.syncCloudDaily()
@@ -830,7 +831,7 @@ func (s *Server) cloudTick() {
 	if err == nil {
 		err = s.syncEvDays()
 	}
-	s.cloud.setError(err)
+	s.cloud.syncDone(err, now)
 	if err != nil {
 		s.logf("Cloud sync: %v", err)
 	}
